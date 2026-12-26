@@ -14,7 +14,7 @@
         <div class="logo-icon">🔍</div>
         <div>
           <h1>AutoGoogle Name Agent</h1>
-          <p class="subtitle">Tác nhân tự động tra cứu danh sách tên trên Google</p>
+          <p class="subtitle">Tác nhân tra cứu tên tự động — Không cần API Key</p>
         </div>
       </div>
       <div class="header-status">
@@ -37,14 +37,14 @@
           <div class="drop-zone-content">
             <span class="upload-icon">📄</span>
             <p><strong>Kéo thả file (.txt, .csv)</strong> vào đây hoặc <button type="button" id="browseFileBtn" class="link-btn">chọn từ máy</button></p>
-            <small>Hệ thống tự động tách từng dòng (hoặc cột đầu tiên của file CSV)</small>
+            <small>Tự động đọc từng dòng hoặc cột đầu tiên của file CSV</small>
           </div>
         </div>
 
         <!-- Nhập tên theo hàng dọc -->
         <div class="form-group">
           <div class="label-row">
-            <label for="namesTextarea">Hoặc nhập / chỉnh sửa tên theo hàng dọc (mỗi dòng 1 tên):</label>
+            <label for="namesTextarea">Nhập tên theo hàng dọc (mỗi dòng 1 tên):</label>
             <div class="mini-actions">
               <button type="button" id="loadSampleBtn" class="btn-text">Dữ liệu mẫu</button>
               <button type="button" id="dedupeBtn" class="btn-text">Lọc trùng</button>
@@ -53,7 +53,7 @@
           </div>
           <textarea
             id="namesTextarea"
-            rows="8"
+            rows="7"
             placeholder="Nguyễn Văn An&#10;Trần Thị Bình&#10;Lê Hoàng Nam&#10;Phạm Minh Tuấn"
           ></textarea>
         </div>
@@ -65,34 +65,40 @@
         <div class="form-group">
           <label for="agentModeSelect">Chế độ chạy Tác nhân:</label>
           <select id="agentModeSelect">
-            <option value="serper">Tự động lấy kết quả ngầm (Dùng Serper API - Khuyên dùng)</option>
-            <option value="browser">Tự động mở tab Google trên trình duyệt (Không cần API)</option>
+            <option value="free_auto" selected>Tự động tra cứu miễn phí (Không cần API Key)</option>
+            <option value="browser_tabs">Tự động mở hàng loạt tab Google (Không cần API Key)</option>
+            <option value="serper">Nâng cao: Dùng Serper API Key riêng</option>
           </select>
         </div>
 
-        <!-- Cấu hình API (ẩn khi chọn chế độ browser) -->
-        <div id="apiConfigBox" class="api-box">
+        <!-- Gợi ý thân thiện cho chế độ miễn phí -->
+        <div id="freeModeNote" class="info-banner">
+          ✅ <strong>Không cần đăng ký hay dán Key:</strong> Nhấn "Bắt đầu Tra cứu", Tác nhân sẽ tự động tìm kiếm dữ liệu công khai và tạo bộ liên kết Google cho từng tên.
+        </div>
+
+        <!-- Cấu hình API nâng cao (Ẩn mặc định) -->
+        <div id="apiConfigBox" class="api-box" style="display: none;">
           <div class="form-group">
             <label for="apiKeyInput">
               Serper.dev API Key
-              <a href="https://serper.dev" target="_blank" rel="noopener noreferrer" class="help-link">(Lấy key miễn phí 2.500 lượt)</a>
+              <a href="https://serper.dev" target="_blank" rel="noopener noreferrer" class="help-link">(Lấy key miễn phí)</a>
             </label>
             <div class="input-with-btn">
-              <input type="password" id="apiKeyInput" placeholder="Dán X-API-KEY của bạn vào đây..." autocomplete="off" />
+              <input type="password" id="apiKeyInput" placeholder="Dán API Key vào đây..." autocomplete="off" />
               <button type="button" id="toggleKeyBtn" class="btn-secondary btn-sm">Hiện</button>
             </div>
           </div>
           <label class="checkbox-label">
             <input type="checkbox" id="saveKeyCheckbox" checked />
-            <span>Lưu API Key vào trình duyệt này (localStorage)</span>
+            <span>Lưu API Key trên trình duyệt này</span>
           </label>
         </div>
 
-        <!-- Tùy chọn tìm kiếm nâng cao -->
+        <!-- Tùy chọn tìm kiếm -->
         <div class="options-grid">
           <div class="form-group">
             <label for="extraKeywordInput">Từ khóa bổ sung (tùy chọn):</label>
-            <input type="text" id="extraKeywordInput" placeholder="VD: facebook, linkedin, site:gov.vn" />
+            <input type="text" id="extraKeywordInput" placeholder="VD: facebook, linkedin, hà nội" />
           </div>
 
           <div class="form-group">
@@ -108,11 +114,11 @@
         <div class="options-grid">
           <div class="form-group">
             <label for="delayInput">Độ trễ giữa các lượt (giây):</label>
-            <input type="number" id="delayInput" min="0.5" max="30" step="0.5" value="1.5" />
+            <input type="number" id="delayInput" min="0.5" max="30" step="0.5" value="1" />
           </div>
 
           <div class="form-group" id="resultCountGroup">
-            <label for="numResultsSelect">Số kết quả lưu / mỗi tên:</label>
+            <label for="numResultsSelect">Số kết quả / mỗi tên:</label>
             <select id="numResultsSelect">
               <option value="3">Top 3 kết quả</option>
               <option value="5" selected>Top 5 kết quả</option>
@@ -124,7 +130,7 @@
         <div class="form-group">
           <label class="checkbox-label">
             <input type="checkbox" id="exactMatchCheckbox" checked />
-            <span>Tìm kiếm chính xác tên trong ngoặc kép (ví dụ: <code>"Nguyễn Văn An"</code>)</span>
+            <span>Tìm chính xác tên trong ngoặc kép (<code>"Tên của bạn"</code>)</span>
           </label>
         </div>
 
@@ -160,6 +166,16 @@
           </div>
         </div>
 
+        <!-- Thanh hỗ trợ mở Google nhanh trên điện thoại (không bị chặn Pop-up) -->
+        <div id="quickNavBar" class="quick-nav-bar" style="display: none;">
+          <button type="button" id="openNextGoogleBtn" class="btn-primary btn-sm">
+            🔎 Mở Google tên tiếp theo (<span id="nextGoogleIdx">1/1</span>)
+          </button>
+          <button type="button" id="openBatchGoogleBtn" class="btn-secondary btn-sm">
+            🚀 Mở tất cả tab Google
+          </button>
+        </div>
+
         <!-- Nhật ký hoạt động của Agent -->
         <div class="log-box">
           <div class="log-header">
@@ -167,7 +183,7 @@
             <button type="button" id="clearLogBtn" class="btn-text">Xóa log</button>
           </div>
           <div id="agentLog" class="log-content">
-            <div class="log-entry log-info">Hệ thống đã sẵn sàng. Hãy nhập danh sách tên hoặc tải file lên để bắt đầu.</div>
+            <div class="log-entry log-info">Sẵn sàng! Nhập tên theo hàng dọc hoặc tải file lên rồi bấm "Bắt đầu Tra cứu".</div>
           </div>
         </div>
 
@@ -176,10 +192,10 @@
           <table id="resultsTable">
             <thead>
               <tr>
-                <th style="width: 45px;">#</th>
-                <th style="width: 180px;">Tên tra cứu</th>
-                <th style="width: 110px;">Trạng thái</th>
-                <th>Kết quả Google / Liên kết trực tiếp</th>
+                <th style="width: 42px;">#</th>
+                <th style="width: 170px;">Tên tra cứu</th>
+                <th style="width: 95px;">Trạng thái</th>
+                <th>Kết quả & Liên kết Google trực tiếp</th>
               </tr>
             </thead>
             <tbody id="resultsBody">
@@ -193,7 +209,7 @@
     </main>
 
     <footer class="app-footer">
-      <p>Hoạt động hoàn toàn trên trình duyệt của bạn (Static GitHub Pages). API Key và dữ liệu không gửi về máy chủ trung gian nào khác.</p>
+      <p>Hoạt động hoàn toàn trên trình duyệt (Static GitHub Pages). Không cần API Key, không thu thập dữ liệu.</p>
     </footer>
   </div>
 
