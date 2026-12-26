@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AutoGoogle Agent — Tác nhân Tra cứu Tên Tự động</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-container">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="header-brand">
+        <div class="logo-icon">🔍</div>
+        <div>
+          <h1>AutoGoogle Name Agent</h1>
+          <p class="subtitle">Tác nhân tự động tra cứu danh sách tên trên Google</p>
+        </div>
+      </div>
+      <div class="header-status">
+        <span id="agentStatusBadge" class="status-badge status-idle">Sẵn sàng</span>
+      </div>
+    </header>
+
+    <!-- Main Layout -->
+    <main class="main-grid">
+      <!-- Cột trái: Nhập liệu & Cấu hình -->
+      <section class="panel config-panel">
+        <div class="panel-header">
+          <h2>1. Danh sách tên cần tra cứu</h2>
+          <span id="nameCountBadge" class="count-badge">0 tên</span>
+        </div>
+
+        <!-- Khu vực tải file -->
+        <div id="dropZone" class="drop-zone">
+          <input type="file" id="fileInput" accept=".txt,.csv" hidden />
+          <div class="drop-zone-content">
+            <span class="upload-icon">📄</span>
+            <p><strong>Kéo thả file (.txt, .csv)</strong> vào đây hoặc <button type="button" id="browseFileBtn" class="link-btn">chọn từ máy</button></p>
+            <small>Hệ thống tự động tách từng dòng (hoặc cột đầu tiên của file CSV)</small>
+          </div>
+        </div>
+
+        <!-- Nhập tên theo hàng dọc -->
+        <div class="form-group">
+          <div class="label-row">
+            <label for="namesTextarea">Hoặc nhập / chỉnh sửa tên theo hàng dọc (mỗi dòng 1 tên):</label>
+            <div class="mini-actions">
+              <button type="button" id="loadSampleBtn" class="btn-text">Dữ liệu mẫu</button>
+              <button type="button" id="dedupeBtn" class="btn-text">Lọc trùng</button>
+              <button type="button" id="clearNamesBtn" class="btn-text text-danger">Xóa hết</button>
+            </div>
+          </div>
+          <textarea
+            id="namesTextarea"
+            rows="8"
+            placeholder="Nguyễn Văn An&#10;Trần Thị Bình&#10;Lê Hoàng Nam&#10;Phạm Minh Tuấn"
+          ></textarea>
+        </div>
+
+        <!-- Tùy chọn truy vấn -->
+        <div class="divider"></div>
+        <h2>2. Cấu hình Tác nhân tìm kiếm</h2>
+
+        <div class="form-group">
+          <label for="agentModeSelect">Chế độ chạy Tác nhân:</label>
+          <select id="agentModeSelect">
+            <option value="serper">Tự động lấy kết quả ngầm (Dùng Serper API - Khuyên dùng)</option>
+            <option value="browser">Tự động mở tab Google trên trình duyệt (Không cần API)</option>
+          </select>
+        </div>
+
+        <!-- Cấu hình API (ẩn khi chọn chế độ browser) -->
+        <div id="apiConfigBox" class="api-box">
+          <div class="form-group">
+            <label for="apiKeyInput">
+              Serper.dev API Key
+              <a href="https://serper.dev" target="_blank" rel="noopener noreferrer" class="help-link">(Lấy key miễn phí 2.500 lượt)</a>
+            </label>
+            <div class="input-with-btn">
+              <input type="password" id="apiKeyInput" placeholder="Dán X-API-KEY của bạn vào đây..." autocomplete="off" />
+              <button type="button" id="toggleKeyBtn" class="btn-secondary btn-sm">Hiện</button>
+            </div>
+          </div>
+          <label class="checkbox-label">
+            <input type="checkbox" id="saveKeyCheckbox" checked />
+            <span>Lưu API Key vào trình duyệt này (localStorage)</span>
+          </label>
+        </div>
+
+        <!-- Tùy chọn tìm kiếm nâng cao -->
+        <div class="options-grid">
+          <div class="form-group">
+            <label for="extraKeywordInput">Từ khóa bổ sung (tùy chọn):</label>
+            <input type="text" id="extraKeywordInput" placeholder="VD: facebook, linkedin, site:gov.vn" />
+          </div>
+
+          <div class="form-group">
+            <label for="regionSelect">Khu vực & Ngôn ngữ:</label>
+            <select id="regionSelect">
+              <option value="vn|vi">Việt Nam (Tiếng Việt)</option>
+              <option value="us|en">Hoa Kỳ (Tiếng Anh)</option>
+              <option value="global|vi">Toàn cầu (Ưu tiên Tiếng Việt)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="options-grid">
+          <div class="form-group">
+            <label for="delayInput">Độ trễ giữa các lượt (giây):</label>
+            <input type="number" id="delayInput" min="0.5" max="30" step="0.5" value="1.5" />
+          </div>
+
+          <div class="form-group" id="resultCountGroup">
+            <label for="numResultsSelect">Số kết quả lưu / mỗi tên:</label>
+            <select id="numResultsSelect">
+              <option value="3">Top 3 kết quả</option>
+              <option value="5" selected>Top 5 kết quả</option>
+              <option value="10">Top 10 kết quả</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="checkbox-label">
+            <input type="checkbox" id="exactMatchCheckbox" checked />
+            <span>Tìm kiếm chính xác tên trong ngoặc kép (ví dụ: <code>"Nguyễn Văn An"</code>)</span>
+          </label>
+        </div>
+
+        <!-- Nút điều khiển Agent -->
+        <div class="control-buttons">
+          <button type="button" id="startBtn" class="btn-primary">▶ Bắt đầu Tra cứu</button>
+          <button type="button" id="pauseBtn" class="btn-warning" disabled>⏸ Tạm dừng</button>
+          <button type="button" id="stopBtn" class="btn-danger" disabled>⏹ Dừng</button>
+        </div>
+      </section>
+
+      <!-- Cột phải: Tiến trình, Nhật ký & Kết quả -->
+      <section class="panel results-panel">
+        <div class="panel-header">
+          <h2>3. Tiến trình & Kết quả tra cứu</h2>
+          <div class="export-actions">
+            <button type="button" id="exportCsvBtn" class="btn-secondary btn-sm" disabled>⬇ Xuất CSV (Excel)</button>
+            <button type="button" id="exportJsonBtn" class="btn-secondary btn-sm" disabled>⬇ Xuất JSON</button>
+            <button type="button" id="clearResultsBtn" class="btn-secondary btn-sm">🗑 Xóa bảng</button>
+          </div>
+        </div>
+
+        <!-- Thống kê & Thanh tiến trình -->
+        <div class="progress-section">
+          <div class="stats-row">
+            <div class="stat-item">Tổng: <strong id="statTotal">0</strong></div>
+            <div class="stat-item text-success">Đã xong: <strong id="statDone">0</strong></div>
+            <div class="stat-item text-danger">Lỗi: <strong id="statError">0</strong></div>
+            <div class="stat-item">Còn lại: <strong id="statRemaining">0</strong></div>
+          </div>
+          <div class="progress-bar-bg">
+            <div id="progressBarFill" class="progress-bar-fill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <!-- Nhật ký hoạt động của Agent -->
+        <div class="log-box">
+          <div class="log-header">
+            <span>Nhật ký Tác nhân (Agent Log)</span>
+            <button type="button" id="clearLogBtn" class="btn-text">Xóa log</button>
+          </div>
+          <div id="agentLog" class="log-content">
+            <div class="log-entry log-info">Hệ thống đã sẵn sàng. Hãy nhập danh sách tên hoặc tải file lên để bắt đầu.</div>
+          </div>
+        </div>
+
+        <!-- Bảng kết quả -->
+        <div class="table-wrapper">
+          <table id="resultsTable">
+            <thead>
+              <tr>
+                <th style="width: 45px;">#</th>
+                <th style="width: 180px;">Tên tra cứu</th>
+                <th style="width: 110px;">Trạng thái</th>
+                <th>Kết quả Google / Liên kết trực tiếp</th>
+              </tr>
+            </thead>
+            <tbody id="resultsBody">
+              <tr class="empty-row">
+                <td colspan="4">Chưa có dữ liệu tra cứu. Nhấn "Bắt đầu Tra cứu" để Tác nhân làm việc.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <p>Hoạt động hoàn toàn trên trình duyệt của bạn (Static GitHub Pages). API Key và dữ liệu không gửi về máy chủ trung gian nào khác.</p>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
