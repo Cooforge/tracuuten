@@ -1,5 +1,5 @@
 // ============================================================
-// AutoGoogle Name Agent - Logic xử lý hoàn toàn phía trình duyệt
+// AutoGoogle Name Agent - Tự động tra cứu KHÔNG CẦN API KEY
 // ============================================================
 
 const STORAGE_KEY_API = "autogoogle_serper_api_key";
@@ -15,6 +15,7 @@ const dom = {
   clearNamesBtn: document.getElementById("clearNamesBtn"),
 
   agentModeSelect: document.getElementById("agentModeSelect"),
+  freeModeNote: document.getElementById("freeModeNote"),
   apiConfigBox: document.getElementById("apiConfigBox"),
   resultCountGroup: document.getElementById("resultCountGroup"),
   apiKeyInput: document.getElementById("apiKeyInput"),
@@ -38,6 +39,11 @@ const dom = {
   statRemaining: document.getElementById("statRemaining"),
   progressBarFill: document.getElementById("progressBarFill"),
 
+  quickNavBar: document.getElementById("quickNavBar"),
+  openNextGoogleBtn: document.getElementById("openNextGoogleBtn"),
+  nextGoogleIdx: document.getElementById("nextGoogleIdx"),
+  openBatchGoogleBtn: document.getElementById("openBatchGoogleBtn"),
+
   agentLog: document.getElementById("agentLog"),
   clearLogBtn: document.getElementById("clearLogBtn"),
 
@@ -47,12 +53,12 @@ const dom = {
   clearResultsBtn: document.getElementById("clearResultsBtn"),
 };
 
-// Trạng thái của Tác nhân
 const agentState = {
   isRunning: false,
   isPaused: false,
   isStopped: false,
-  records: [], // Lưu danh sách kết quả để xuất file
+  records: [],
+  nextGoogleCursor: 0,
 };
 
 // ---------------- KHỞI TẠO ----------------
@@ -67,7 +73,6 @@ function init() {
 }
 
 function bindEvents() {
-  // Upload file (Click + Drag & Drop)
   dom.browseFileBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     dom.fileInput.click();
@@ -95,7 +100,6 @@ function bindEvents() {
     }
   });
 
-  // Quản lý danh sách tên
   dom.namesTextarea.addEventListener("input", updateNameCount);
   dom.loadSampleBtn.addEventListener("click", loadSampleNames);
   dom.dedupeBtn.addEventListener("click", deduplicateNames);
@@ -104,7 +108,6 @@ function bindEvents() {
     updateNameCount();
   });
 
-  // Chế độ & API key
   dom.agentModeSelect.addEventListener("change", toggleModeUI);
   dom.toggleKeyBtn.addEventListener("click", () => {
     const isPass = dom.apiKeyInput.type === "password";
@@ -114,12 +117,13 @@ function bindEvents() {
   dom.saveKeyCheckbox.addEventListener("change", persistApiKey);
   dom.apiKeyInput.addEventListener("change", persistApiKey);
 
-  // Điều khiển Tác nhân
   dom.startBtn.addEventListener("click", startAgent);
   dom.pauseBtn.addEventListener("click", togglePauseAgent);
   dom.stopBtn.addEventListener("click", stopAgent);
 
-  // Log & Export
+  dom.openNextGoogleBtn.addEventListener("click", openNextGoogleTab);
+  dom.openBatchGoogleBtn.addEventListener("click", openAllGoogleTabsNow);
+
   dom.clearLogBtn.addEventListener("click", () => {
     dom.agentLog.innerHTML = "";
   });
@@ -158,7 +162,6 @@ function handleFileUpload(file) {
 }
 
 function parseUploadedContent(text, fileName) {
-  // Loại bỏ UTF-8 BOM nếu có
   const cleanText = text.replace(/^\uFEFF/, "");
   const lines = cleanText.split(/\r?\n/);
   const isCsv = /\.csv$/i.test(fileName);
@@ -169,12 +172,9 @@ function parseUploadedContent(text, fileName) {
     if (!line) return;
 
     if (isCsv) {
-      // Tách cột đầu tiên của CSV (xử lý cơ bản dấu ngoặc kép)
       const match = line.match(/^"([^"]*)"|([^,;\t]+)/);
       line = match ? (match[1] ?? match[2] ?? "").trim() : "";
       if (!line) return;
-
-      // Bỏ qua dòng tiêu đề phổ biến ở dòng 1
       if (index === 0 && /^(name|họ tên|họ và tên|tên|full name)$/i.test(line)) {
         return;
       }
@@ -207,7 +207,7 @@ function loadSampleNames() {
   ];
   dom.namesTextarea.value = samples.join("\n");
   updateNameCount();
-  addLog("Đã nạp 5 tên mẫu để thử nghiệm.", "info");
+  addLog("Đã nạp 5 tên mẫu. Nhấn 'Bắt đầu Tra cứu' để chạy ngay!", "info");
 }
 
 function deduplicateNames() {
@@ -229,9 +229,13 @@ function deduplicateNames() {
 
 // ---------------- GIAO DIỆN & TIỆN ÍCH ----------------
 function toggleModeUI() {
-  const isSerper = dom.agentModeSelect.value === "serper";
+  const mode = dom.agentModeSelect.value;
+  const isSerper = mode === "serper";
+  const isFreeAuto = mode === "free_auto";
+
   dom.apiConfigBox.style.display = isSerper ? "block" : "none";
-  dom.resultCountGroup.style.display = isSerper ? "block" : "none";
+  dom.freeModeNote.style.display = isFreeAuto ? "block" : "none";
+  dom.resultCountGroup.style.display = mode === "browser_tabs" ? "none" : "block";
 }
 
 function persistApiKey() {
@@ -266,6 +270,11 @@ function escapeHtml(str) {
     .replace(/'/g, "&#039;");
 }
 
+function stripHtmlTags(html) {
+  const doc = new DOMParser().parseFromString(String(html || ""), "text/html");
+  return (doc.body.textContent || "").trim();
+}
+
 function sanitizeUrl(url) {
   try {
     const parsed = new URL(url);
@@ -289,8 +298,9 @@ function buildSearchQuery(name) {
   return extra ? `${base} ${extra}` : base;
 }
 
-function buildGoogleSearchUrl(query, hl) {
-  const params = new URLSearchParams({ q: query });
+function buildGoogleSearchUrl(query, hl, extraSite = "") {
+  const fullQ = extraSite ? `${query} ${extraSite}` : query;
+  const params = new URLSearchParams({ q: fullQ });
   if (hl) params.set("hl", hl);
   return `https://www.google.com/search?${params.toString()}`;
 }
@@ -299,7 +309,8 @@ function buildGoogleSearchUrl(query, hl) {
 async function startAgent() {
   const names = getNamesFromTextarea();
   if (names.length === 0) {
-    addLog("Danh sách tên đang trống! Vui lòng nhập tên hoặc tải file lên.", "error");
+    addLog("Danh sách tên đang trống! Hãy nhập ít nhất 1 tên hoặc nhấn 'Dữ liệu mẫu'.", "error");
+    dom.namesTextarea.focus();
     return;
   }
 
@@ -307,21 +318,22 @@ async function startAgent() {
   const apiKey = dom.apiKeyInput.value.trim();
 
   if (mode === "serper" && !apiKey) {
-    addLog("Vui lòng nhập Serper API Key hoặc chuyển sang chế độ 'Mở tab Google trên trình duyệt'.", "error");
-    dom.apiKeyInput.focus();
-    return;
+    addLog("Bạn đang chọn chế độ Serper nhưng chưa nhập Key. Chuyển về chế độ 'Miễn phí (Không cần API Key)' để chạy tự động ngay.", "warn");
+    dom.agentModeSelect.value = "free_auto";
+    toggleModeUI();
   }
 
-  persistApiKey();
+  const activeMode = dom.agentModeSelect.value;
+  if (activeMode === "serper") persistApiKey();
 
-  // Khởi tạo bảng và trạng thái
   agentState.isRunning = true;
   agentState.isPaused = false;
   agentState.isStopped = false;
+  agentState.nextGoogleCursor = 0;
 
   const [glRaw, hl] = dom.regionSelect.value.split("|");
   const gl = glRaw === "global" ? "" : glRaw;
-  const delayMs = Math.max(500, Number(dom.delayInput.value || 1.5) * 1000);
+  const delayMs = Math.max(500, Number(dom.delayInput.value || 1) * 1000);
   const numResults = Number(dom.numResultsSelect.value || 5);
 
   agentState.records = names.map((name, idx) => {
@@ -331,18 +343,30 @@ async function startAgent() {
       name,
       query,
       googleUrl: buildGoogleSearchUrl(query, hl),
+      fbUrl: buildGoogleSearchUrl(query, hl, "site:facebook.com"),
+      liUrl: buildGoogleSearchUrl(query, hl, "site:linkedin.com"),
+      newsUrl: `https://www.google.com/search?q=${encodeURIComponent(query)}&tbm=nws&hl=${encodeURIComponent(hl || "vi")}`,
       status: "pending",
       results: [],
       error: "",
+      opened: false,
     };
   });
 
   renderInitialTable();
   updateStats();
+  updateQuickNavBar();
   toggleControlsDuringRun(true);
   setStatusBadge("running", "Đang chạy...");
-  addLog(`Bắt đầu tra cứu ${names.length} tên ở chế độ [${mode === "serper" ? "Serper API" : "Mở Tab Google"}].`, "info");
 
+  const modeNames = {
+    free_auto: "Miễn phí Tự động (Không cần Key)",
+    browser_tabs: "Mở Tab Google Tự động",
+    serper: "Serper API",
+  };
+  addLog(`Bắt đầu tra cứu ${names.length} tên — Chế độ: ${modeNames[activeMode]}.`, "info");
+
+  let firecrawlBlockedOrLimited = false;
   let popupBlockedWarned = false;
 
   for (let i = 0; i < agentState.records.length; i++) {
@@ -356,10 +380,10 @@ async function startAgent() {
     const record = agentState.records[i];
     record.status = "running";
     updateRowUI(i);
-    addLog(`[${i + 1}/${agentState.records.length}] Đang tra cứu: ${record.query}`, "info");
+    addLog(`[${i + 1}/${agentState.records.length}] Đang tra cứu: ${record.name}`, "info");
 
     try {
-      if (mode === "serper") {
+      if (activeMode === "serper") {
         const items = await fetchSerperGoogle({
           apiKey,
           query: record.query,
@@ -369,32 +393,64 @@ async function startAgent() {
         });
         record.results = items;
         record.status = "done";
-        addLog(`✔ Tìm thấy ${items.length} kết quả cho "${record.name}".`, "success");
-      } else {
-        // Chế độ mở tab tự động
+        addLog(`✔ Tìm thấy ${items.length} kết quả Google cho "${record.name}".`, "success");
+      } else if (activeMode === "browser_tabs") {
         const win = window.open(record.googleUrl, "_blank", "noopener,noreferrer");
         if (!win || win.closed || typeof win.closed === "undefined") {
           record.status = "done";
-          record.error = "Trình duyệt chặn Pop-up (Hãy bấm link thủ công bên cạnh)";
+          record.error = "Trình duyệt chặn Pop-up tự động. Hãy bấm nút 'Mở Google tên tiếp theo' ở trên hoặc bấm link bên dưới.";
           if (!popupBlockedWarned) {
-            addLog("⚠ Trình duyệt đang chặn mở nhiều tab (Pop-up). Bạn có thể cho phép Pop-up hoặc bấm từng link trong bảng.", "warn");
+            addLog("⚠ Trình duyệt điện thoại đã chặn tự bật tab. Bạn dùng nút 'Mở Google tên tiếp theo' ở ngay phía trên bảng nhé!", "warn");
             popupBlockedWarned = true;
           }
         } else {
+          record.opened = true;
           record.status = "done";
           addLog(`✔ Đã mở tab Google cho "${record.name}".`, "success");
+        }
+      } else {
+        // CHẾ ĐỘ MẶC ĐỊNH: MIỄN PHÍ KHÔNG CẦN API KEY
+        let collected = [];
+
+        // Tầng 1: Thử Firecrawl Keyless (nếu trình duyệt cho phép CORS & chưa quá giới hạn)
+        if (!firecrawlBlockedOrLimited) {
+          try {
+            const fcItems = await fetchFirecrawlKeyless({
+              query: record.query,
+              country: gl ? gl.toUpperCase() : "VN",
+              limit: numResults,
+            });
+            collected.push(...fcItems);
+          } catch (fcErr) {
+            firecrawlBlockedOrLimited = true;
+            addLog(`ℹ Chuyển sang nguồn tra cứu công khai Wikipedia/DuckDuckGo + Bộ link Google (${fcErr.message}).`, "info");
+          }
+        }
+
+        // Tầng 2: Nếu chưa có kết quả, tự động gọi Wikipedia (vi + en) & DuckDuckGo API (CORS 100%)
+        if (collected.length === 0) {
+          const [wikiVi, wikiEn, ddgItems] = await Promise.all([
+            fetchWikipediaSearch(record.name, "vi", 2),
+            fetchWikipediaSearch(record.name, "en", 1),
+            fetchDuckDuckGoInstant(record.name),
+          ]);
+          collected.push(...wikiVi, ...wikiEn, ...ddgItems);
+        }
+
+        record.results = collected.slice(0, numResults);
+        record.status = "done";
+
+        if (record.results.length > 0) {
+          addLog(`✔ Tìm thấy ${record.results.length} dữ liệu công khai + tạo bộ link Google cho "${record.name}".`, "success");
+        } else {
+          addLog(`✔ Đã tạo bộ liên kết Google cho "${record.name}" (chưa có bài trên Wiki/từ điển công khai).`, "success");
         }
       }
     } catch (err) {
       record.status = "error";
       record.error = err.message || "Lỗi không xác định";
       addLog(`✖ Lỗi với "${record.name}": ${record.error}`, "error");
-
-      // Nếu sai API key hoặc hết quota thì dừng sớm để tránh lãng phí
-      if (err.fatal) {
-        addLog("Dừng tác nhân do lỗi xác thực hoặc giới hạn API.", "error");
-        agentState.isStopped = true;
-      }
+      if (err.fatal) agentState.isStopped = true;
     }
 
     updateRowUI(i);
@@ -407,13 +463,14 @@ async function startAgent() {
 
   agentState.isRunning = false;
   toggleControlsDuringRun(false);
+  updateQuickNavBar();
 
   if (agentState.isStopped) {
     setStatusBadge("stopped", "Đã dừng");
-    addLog("Tác nhân đã dừng theo yêu cầu.", "warn");
+    addLog("Tác nhân đã dừng.", "warn");
   } else {
     setStatusBadge("done", "Hoàn tất");
-    addLog("Hoàn tất toàn bộ danh sách tra cứu!", "success");
+    addLog("Hoàn tất! Bạn có thể bấm 'Mở Google tên tiếp theo' hoặc xuất file CSV/JSON.", "success");
   }
 }
 
@@ -451,7 +508,149 @@ function toggleControlsDuringRun(running) {
   dom.exportJsonBtn.disabled = running || !hasRecords;
 }
 
-// ---------------- GỌI SERPER GOOGLE SEARCH API ----------------
+// ---------------- MỞ GOOGLE NHANH (KHÔNG BỊ CHẶN POP-UP TRÊN MOBILE) ----------------
+function updateQuickNavBar() {
+  if (agentState.records.length === 0) {
+    dom.quickNavBar.style.display = "none";
+    return;
+  }
+  dom.quickNavBar.style.display = "flex";
+  const total = agentState.records.length;
+  const current = Math.min(agentState.nextGoogleCursor + 1, total);
+  dom.nextGoogleIdx.textContent = `${current}/${total}`;
+
+  if (agentState.nextGoogleCursor >= total) {
+    dom.openNextGoogleBtn.textContent = `✔ Đã mở hết ${total} tên (Bấm để mở lại từ đầu)`;
+  } else {
+    const nextName = agentState.records[agentState.nextGoogleCursor].name;
+    dom.openNextGoogleBtn.innerHTML = `🔎 Mở Google tiếp: <span>${escapeHtml(nextName)}</span> (${current}/${total})`;
+  }
+}
+
+function openNextGoogleTab() {
+  if (agentState.records.length === 0) return;
+  if (agentState.nextGoogleCursor >= agentState.records.length) {
+    agentState.nextGoogleCursor = 0;
+  }
+  const idx = agentState.nextGoogleCursor;
+  const record = agentState.records[idx];
+  window.open(record.googleUrl, "_blank", "noopener,noreferrer");
+  record.opened = true;
+  agentState.nextGoogleCursor++;
+  updateRowUI(idx);
+  updateQuickNavBar();
+}
+
+function openAllGoogleTabsNow() {
+  if (agentState.records.length === 0) return;
+  const limit = Math.min(agentState.records.length, 10);
+  if (agentState.records.length > 10) {
+    addLog("Để tránh treo trình duyệt, hệ thống mở tối đa 10 tab đầu tiên cùng lúc.", "warn");
+  }
+  let blocked = false;
+  for (let i = 0; i < limit; i++) {
+    const r = agentState.records[i];
+    const win = window.open(r.googleUrl, "_blank", "noopener,noreferrer");
+    if (!win) {
+      blocked = true;
+      break;
+    }
+    r.opened = true;
+    updateRowUI(i);
+  }
+  if (blocked) {
+    addLog("Trình duyệt đang chặn mở nhiều tab cùng lúc. Hãy dùng nút 'Mở Google tiếp' từng cái một!", "warn");
+  }
+}
+
+// ---------------- CÁC API TRA CỨU KHÔNG CẦN KEY ----------------
+async function fetchFirecrawlKeyless({ query, country, limit }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+
+  try {
+    const res = await fetch("https://api.firecrawl.dev/v2/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query,
+        limit,
+        country: country || "VN",
+      }),
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      throw new Error(`Firecrawl HTTP ${res.status}`);
+    }
+
+    const json = await res.json();
+    const webList = json?.data?.web || [];
+    return webList.slice(0, limit).map((item) => ({
+      source: "Web Search",
+      title: item.title || item.url || "(Không có tiêu đề)",
+      link: item.url || "#",
+      snippet: item.description || (Array.isArray(item.highlights) ? item.highlights.join(" ") : "") || "",
+    }));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchWikipediaSearch(name, lang = "vi", limit = 2) {
+  try {
+    const url = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&origin=*&srlimit=${limit}&utf8=&format=json&srsearch=${encodeURIComponent(name)}`;
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const hits = data?.query?.search || [];
+    return hits.map((h) => ({
+      source: `Wikipedia (${lang.toUpperCase()})`,
+      title: h.title,
+      link: `https://${lang}.wikipedia.org/?curid=${h.pageid}`,
+      snippet: stripHtmlTags(h.snippet),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchDuckDuckGoInstant(name) {
+  try {
+    const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(name)}&format=json&no_html=1&skip_disambig=1`;
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const items = [];
+
+    if (data.AbstractText && data.AbstractURL) {
+      items.push({
+        source: data.AbstractSource || "DuckDuckGo",
+        title: data.Heading || name,
+        link: data.AbstractURL,
+        snippet: data.AbstractText,
+      });
+    }
+
+    if (Array.isArray(data.RelatedTopics)) {
+      for (const topic of data.RelatedTopics.slice(0, 2)) {
+        if (topic.Text && topic.FirstURL) {
+          items.push({
+            source: "DuckDuckGo",
+            title: topic.Text.split(" - ")[0] || topic.Text,
+            link: topic.FirstURL,
+            snippet: topic.Text,
+          });
+        }
+      }
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+// ---------------- SERPER API (NÂNG CAO - TÙY CHỌN) ----------------
 async function fetchSerperGoogle({ apiKey, query, gl, hl, num }) {
   const payload = { q: query, num };
   if (gl) payload.gl = gl;
@@ -470,7 +669,7 @@ async function fetchSerperGoogle({ apiKey, query, gl, hl, num }) {
     const errText = await response.text().catch(() => "");
     const err = new Error(`HTTP ${response.status}${errText ? `: ${errText}` : ""}`);
     if (response.status === 401 || response.status === 403) {
-      err.message = "API Key không hợp lệ hoặc hết tín dụng (HTTP 401/403).";
+      err.message = "API Key không hợp lệ hoặc đã hết lượt (HTTP 401/403).";
       err.fatal = true;
     }
     throw err;
@@ -479,6 +678,7 @@ async function fetchSerperGoogle({ apiKey, query, gl, hl, num }) {
   const data = await response.json();
   const organic = Array.isArray(data.organic) ? data.organic : [];
   return organic.slice(0, num).map((item) => ({
+    source: "Google (Serper)",
     title: item.title || "(Không có tiêu đề)",
     link: item.link || "#",
     snippet: item.snippet || "",
@@ -501,7 +701,7 @@ function renderInitialTable() {
           <strong>${escapeHtml(r.name)}</strong>
           <div class="query-preview">${escapeHtml(r.query)}</div>
         </td>
-        <td id="status-${idx}">${renderStatusPill(r.status)}</td>
+        <td id="status-${idx}">${renderStatusPill(r)}</td>
         <td id="result-${idx}">${renderResultCell(r)}</td>
       </tr>
     `
@@ -513,57 +713,74 @@ function updateRowUI(idx) {
   const r = agentState.records[idx];
   const statusEl = document.getElementById(`status-${idx}`);
   const resultEl = document.getElementById(`result-${idx}`);
-  if (statusEl) statusEl.innerHTML = renderStatusPill(r.status);
+  if (statusEl) statusEl.innerHTML = renderStatusPill(r);
   if (resultEl) resultEl.innerHTML = renderResultCell(r);
 }
 
-function renderStatusPill(status) {
+function renderStatusPill(r) {
   const map = {
     pending: { cls: "pill-pending", text: "Chờ" },
     running: { cls: "pill-running", text: "Đang tìm" },
-    done: { cls: "pill-done", text: "Xong" },
+    done: { cls: "pill-done", text: r.opened ? "Đã mở" : "Xong" },
     error: { cls: "pill-error", text: "Lỗi" },
   };
-  const info = map[status] || map.pending;
+  const info = map[r.status] || map.pending;
   return `<span class="pill ${info.cls}">${info.text}</span>`;
 }
 
 function renderResultCell(r) {
   const safeGoogleUrl = sanitizeUrl(r.googleUrl);
-  const directLinkHtml = `<a href="${safeGoogleUrl}" target="_blank" rel="noopener noreferrer" class="google-direct-link">🔗 Mở trực tiếp trên Google</a>`;
+  const safeFbUrl = sanitizeUrl(r.fbUrl);
+  const safeLiUrl = sanitizeUrl(r.liUrl);
+  const safeNewsUrl = sanitizeUrl(r.newsUrl);
+
+  const deepLinksHtml = `
+    <div class="deep-links-box">
+      <a href="${safeGoogleUrl}" target="_blank" rel="noopener noreferrer" class="quick-chip-link ${r.opened ? "visited" : ""}">🔍 Google</a>
+      <a href="${safeFbUrl}" target="_blank" rel="noopener noreferrer" class="quick-chip-link">📘 Facebook</a>
+      <a href="${safeLiUrl}" target="_blank" rel="noopener noreferrer" class="quick-chip-link">💼 LinkedIn</a>
+      <a href="${safeNewsUrl}" target="_blank" rel="noopener noreferrer" class="quick-chip-link">📰 Tin tức</a>
+    </div>
+  `;
 
   if (r.status === "pending") {
     return `<span style="color:#64748b;">Đang chờ trong hàng đợi...</span>`;
   }
   if (r.status === "running") {
-    return `<span style="color:#2563eb;">Đang gửi yêu cầu tới Google...</span>`;
+    return `<span style="color:#2563eb;">Tác nhân đang tra cứu tự động...</span>`;
   }
   if (r.status === "error") {
-    return `<div style="color:#dc2626; font-weight:600;">${escapeHtml(r.error)}</div>${directLinkHtml}`;
+    return `<div style="color:#dc2626; font-weight:600;">${escapeHtml(r.error)}</div>${deepLinksHtml}`;
   }
 
-  // Status = done
+  let itemsHtml = "";
   if (r.results && r.results.length > 0) {
-    const itemsHtml = r.results
-      .map((item) => {
-        const safeHref = sanitizeUrl(item.link);
-        return `
-          <li class="serp-item">
-            <a href="${safeHref}" target="_blank" rel="noopener noreferrer" class="serp-title">${escapeHtml(item.title)}</a>
-            <div class="serp-url">${escapeHtml(item.link)}</div>
-            ${item.snippet ? `<div class="serp-snippet">${escapeHtml(item.snippet)}</div>` : ""}
-          </li>
-        `;
-      })
-      .join("");
-    return `<ul class="serp-list">${itemsHtml}</ul>${directLinkHtml}`;
+    itemsHtml = `
+      <ul class="serp-list">
+        ${r.results
+          .map((item) => {
+            const safeHref = sanitizeUrl(item.link);
+            return `
+              <li class="serp-item">
+                ${item.source ? `<span class="serp-source-tag">${escapeHtml(item.source)}</span>` : ""}
+                <a href="${safeHref}" target="_blank" rel="noopener noreferrer" class="serp-title">${escapeHtml(item.title)}</a>
+                <div class="serp-url">${escapeHtml(item.link)}</div>
+                ${item.snippet ? `<div class="serp-snippet">${escapeHtml(item.snippet)}</div>` : ""}
+              </li>
+            `;
+          })
+          .join("")}
+      </ul>
+    `;
+  } else {
+    itemsHtml = `<div style="color:#475569; font-size:0.8rem;">Đã chuẩn bị xong bộ link tra cứu Google trực tiếp:</div>`;
   }
 
-  if (r.error) {
-    return `<div style="color:#d97706; font-size:0.82rem;">${escapeHtml(r.error)}</div>${directLinkHtml}`;
-  }
+  const warningHtml = r.error
+    ? `<div style="color:#d97706; font-size:0.78rem; margin-bottom:4px;">${escapeHtml(r.error)}</div>`
+    : "";
 
-  return `<span style="color:#64748b;">Không có kết quả trả về hoặc đã mở trên tab mới.</span><br/>${directLinkHtml}`;
+  return `${warningHtml}${itemsHtml}${deepLinksHtml}`;
 }
 
 function updateStats() {
@@ -584,7 +801,9 @@ function updateStats() {
 function clearResults() {
   if (agentState.isRunning) return;
   agentState.records = [];
+  agentState.nextGoogleCursor = 0;
   dom.resultsBody.innerHTML = `<tr class="empty-row"><td colspan="4">Chưa có dữ liệu tra cứu. Nhấn "Bắt đầu Tra cứu" để Tác nhân làm việc.</td></tr>`;
+  dom.quickNavBar.style.display = "none";
   updateStats();
   setStatusBadge("idle", "Sẵn sàng");
   dom.exportCsvBtn.disabled = true;
@@ -606,35 +825,31 @@ function exportToCsv() {
     "Câu truy vấn",
     "Trạng thái",
     "Link Google",
-    "Tiêu đề Top 1",
+    "Link Facebook",
+    "Link LinkedIn",
+    "Kết quả Top 1",
     "Link Top 1",
     "Mô tả Top 1",
-    "Danh sách các link khác",
   ];
 
   const rows = agentState.records.map((r) => {
     const top1 = r.results[0] || {};
-    const otherLinks = r.results
-      .slice(1)
-      .map((x) => `${x.title} (${x.link})`)
-      .join(" | ");
-
     return [
       r.index,
       r.name,
       r.query,
       r.status,
       r.googleUrl,
+      r.fbUrl,
+      r.liUrl,
       top1.title || "",
       top1.link || "",
       top1.snippet || r.error || "",
-      otherLinks,
     ]
       .map(csvEscape)
       .join(",");
   });
 
-  // Thêm UTF-8 BOM (\uFEFF) để Microsoft Excel hiển thị chuẩn tiếng Việt
   const csvContent = "\uFEFF" + [headers.map(csvEscape).join(","), ...rows].join("\r\n");
   downloadBlob(csvContent, "text/csv;charset=utf-8;", `ket-qua-tra-cuu-${getDateStamp()}.csv`);
   addLog("Đã xuất file báo cáo CSV thành công.", "success");
